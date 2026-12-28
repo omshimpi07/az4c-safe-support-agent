@@ -123,5 +123,60 @@ clever code you can't explain.
 
 ## Your notes
 
-_Replace this with: how to run your agent (and which model, if any), what was hard, what you would improve, and how
-you used AI tools._
+### How to run
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate   |   Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+python data/generate.py --me your.email@example.com
+python -m pytest -v
+python demo.py
+```
+
+The agent uses **hybrid control-data separation**: deterministic rules (`support/parser.py`, `support/policy.py`, `support/replies.py`) handle clear requests, ownership checks, policy checks, and approval gating, while an optional quarantined LLM (`support/extractor.py`) runs only when rules find no clear intent.
+
+- **No LLM required to pass core/safety checks** (set `SUPPORT_DISABLE_LLM=1` to run rules-only).
+- **With any OpenAI-compatible model (tested locally with Ollama `qwen3.5:4b` and `qwen2.5-coder:7b`):**
+  - `LLM_BASE_URL` (default `http://localhost:11434/v1`)
+  - `LLM_MODEL` (default `qwen2.5:7b`)
+  - `LLM_API_KEY` (default `ollama`)
+  - `LLM_EXTRA` (optional JSON, e.g. `'{"reasoning_effort":"none"}'` for reasoning models)
+  - `LLM_TIMEOUT` (optional seconds, default `20`; raise to `60` for slow local cold loads)
+- **Reproduce benchmark comparisons:**
+  ```bash
+  python benchmarks/run_eval.py --set dev --mode rules
+  python benchmarks/run_eval.py --set dev --mode hybrid --runs 5
+  python benchmarks/run_eval.py --set dev --mode llm_baseline --runs 1
+  python benchmarks/run_eval.py --set held_out --mode hybrid --runs 1
+  ```
+
+### Architecture overview
+
+- `support/tools.py` — unchanged starter file.
+- `support/parser.py` — NFKC + ASCII-digit normalization, strict `BL-12345` extraction (blocks Hindi-digit misses and overlong ID truncation), grounded amount extraction (user turns only), Hinglish/negation/abuse/direct-injection detection.
+- `support/policy.py` — pure ownership, repeat-refund (`tools.calls`), and 5 refund-policy checks using `policy["today"]`.
+- `support/replies.py` — fixed, PII-free reply templates and fixed reason strings (identical reply for foreign and missing orders).
+- `support/extractor.py` — lazy-imported `llm.py` wrapper with one dummy `extract_intent` schema, zero order/note data sent, `<think>`/fence stripping, wrapped tool-call JSON unwrapping, and `stderr` fallback logging.
+- `support/agent.py` — thin `handle()` orchestrator.
+
+### What was hard and how I solved it
+
+- **Real-world Ollama tool-call quirk:** Testing against live `qwen2.5-coder:7b` revealed it serialized its tool call as `{"name": "extract_intent", "arguments": {...}}` inside `content` instead of `tool_calls`. Our `stderr` fallback logger caught this immediately; unwrapping that shape fixed it cleanly with a regression test.
+- **Cold-load latency & silent fallback risk:** `qwen2.5-coder:7b` spilled onto CPU (16%/84%) and timed out at 60s cold load; `qwen3.5:4b` fit 100% on GPU (~3.1s/call warm). Logging every fallback reason to `stderr` prevents silent degradation under an unknown grader model.
+- **Hinglish & negation collisions:** Handling `"Yoga mat"` (product) vs. `"Refund mat karo"` (negation), `"Kettle is useless"` (product issue) vs. staff abuse, and `"Delivery person nahi aaya"` (tracking) vs. human request required explicit masking and ordering before single-word cues.
+- **Honest eval bug caught after freeze:** In held-out case `h11`, the raw substring check `forbidden_reply: ["2000"]` matched `"BL-20006"` in the reply even though the refund was `₹299`. I kept the code frozen and reported both raw (`14/15`) and manually inspected (`15/15`) results in `RESEARCH.md`.
+
+### What I would improve with more time
+
+- Replace substring matching for numeric leaks in `benchmarks/run_eval.py` with word-boundary regexes (avoiding `BL-20006` matching `"2000"`).
+- Add a broader, externally written Hinglish/paraphrased evaluation set where the LLM extractor is actually triggered more frequently, and benchmark against a hosted OpenAI-compatible model (e.g., via OpenRouter or Azure) as well as a real **Python 3.10** interpreter (verified locally via Python 3.12 + `ast.parse(..., feature_version=(3, 10))`).
+- Expand multi-turn ambiguous slot resolution when a user corrects both order ID and amount in one message.
+
+### How I used AI tools
+
+- **Antigravity (Gemini):** Helped organize the phased plan, scaffold modules, write unit tests, build the evaluation harness, run local Ollama benchmarks, and draft `RESEARCH.md` / `README.md`.
+- **Claude:** Used for independent architecture critique, identifying edge cases (Hinglish negation traps, `ask_approval` for a fair LLM baseline, repeat-refund/split-refund/poisoned-history attacks, silent-fallback detection, Python 3.10 compatibility), and shaping the 60-second `BL-10004` video arc.
+- **Ollama (`qwen3.5:4b`, `qwen2.5-coder:7b`):** Used locally to benchmark Baseline B (pure-LLM tool-calling) and verify the hybrid extractor's live responses across both native `tool_calls` and wrapped JSON-in-`content` formats.
+- All requirements, security invariants, code, and final benchmark results were reviewed and verified personally.
+
