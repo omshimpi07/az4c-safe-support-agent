@@ -132,6 +132,7 @@ pip install -r requirements.txt
 python data/generate.py --me your.email@example.com
 python -m pytest -v
 python demo.py
+python demo_server.py   # optional interactive HITL web console at http://127.0.0.1:8765 (stdlib only)
 ```
 
 The agent uses **hybrid control-data separation**: deterministic rules (`support/parser.py`, `support/policy.py`, `support/replies.py`) handle clear requests, ownership checks, policy checks, and approval gating, while an optional quarantined LLM (`support/extractor.py`) runs only when rules find no clear intent.
