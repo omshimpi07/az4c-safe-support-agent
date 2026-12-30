@@ -123,6 +123,10 @@ clever code you can't explain.
 
 ## Your notes
 
+### Walkthrough video
+
+- [AZ4C Level 5 Walkthrough (Google Drive)](https://drive.google.com/file/d/17stoIfOuJz8zRFl8iL0D-OHee-kF0aEn/view?usp=sharing)
+
 ### How to run
 
 ```bash
